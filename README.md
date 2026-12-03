@@ -1,6 +1,6 @@
 <div align="center">
 
-# Video Downloader
+# AOSVideoDownloader
 
 A standalone Android video and audio downloader powered by Flutter, `yt-dlp`, and on-device FFmpeg stream muxing—no external server required.
 
