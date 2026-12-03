@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Monochrome video frame with cutout for play triangle and arrow notch -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M38,26.5 H70 A8,8 0 0 1 78,34.5 V48.5 A8,8 0 0 1 70,56.5 H60 V55.5 A3,3 0 0 0 57,52.5 H51 A3,3 0 0 0 48,55.5 V56.5 H38 A8,8 0 0 1 30,48.5 V34.5 A8,8 0 0 1 38,26.5 Z M49,34 L49,49 L62.5,41.5 Z" />
+
+    <!-- Download arrow shaft -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M53.5,55 H54.5 A2.5,2.5 0 0 1 57,57.5 V66 A2.5,2.5 0 0 1 54.5,68.5 H53.5 A2.5,2.5 0 0 1 51,66 V57.5 A2.5,2.5 0 0 1 53.5,55 Z" />
+
+    <!-- Download arrow head -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M44,65.5 H64 L54,75.5 Z" />
+
+    <!-- Download tray bar -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M37.75,78 H70.25 A1.75,1.75 0 0 1 72,79.75 A1.75,1.75 0 0 1 70.25,81.5 H37.75 A1.75,1.75 0 0 1 36,79.75 A1.75,1.75 0 0 1 37.75,78 Z" />
+</vector>
