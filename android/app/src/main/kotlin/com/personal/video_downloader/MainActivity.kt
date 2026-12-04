@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.yausername.youtubedl_android.YoutubeDL
@@ -14,6 +15,7 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,42 +25,56 @@ import kotlinx.coroutines.launch
 class MainActivity : FlutterActivity() {
 
     companion object {
+        private const val TAG = "MainActivity"
         private const val METHOD_CHANNEL = "com.personal.downloader/methods"
         private const val EVENT_CHANNEL = "com.personal.downloader/progress"
         private const val STORAGE_PERMISSION_REQUEST_CODE = 2001
         private val URL_REGEX = Regex("""https?://\S+""")
     }
 
-    private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private lateinit var engine: DownloaderEngine
+    private val scopeExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e(TAG, "Unhandled coroutine failure", throwable)
+    }
+    private val activityScope =
+        CoroutineScope(SupervisorJob() + Dispatchers.Main + scopeExceptionHandler)
+
+    private var engine: DownloaderEngine? = null
     private var methodChannel: MethodChannel? = null
 
     private var pendingSharedUrl: String? = null
     private var pendingStorageCallback: ((Boolean) -> Unit)? = null
 
+    private fun getOrCreateEngine(): DownloaderEngine {
+        return engine ?: DownloaderEngine(applicationContext).also { created ->
+            engine = created
+            created.onInitError = { errorMsg ->
+                methodChannel?.invokeMethod("onInitError", errorMsg)
+            }
+            created.warmUp(activityScope)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        engine = DownloaderEngine(applicationContext)
-        engine.warmUp(activityScope)
-        pendingSharedUrl = extractSharedUrl(intent)
+        getOrCreateEngine()
+        if (pendingSharedUrl == null) {
+            pendingSharedUrl = extractSharedUrl(intent)
+        }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
-        if (!::engine.isInitialized) {
-            engine = DownloaderEngine(applicationContext)
-            engine.warmUp(activityScope)
-        }
+        val activeEngine = getOrCreateEngine()
 
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, EVENT_CHANNEL)
             .setStreamHandler(object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
-                    engine.eventSink = events
+                    activeEngine.eventSink = events
                 }
 
                 override fun onCancel(arguments: Any?) {
-                    engine.eventSink = null
+                    activeEngine.eventSink = null
                 }
             })
 
@@ -71,6 +87,10 @@ class MainActivity : FlutterActivity() {
                     result.success(shared)
                 }
 
+                "getInitError" -> {
+                    result.success(activeEngine.lastInitError)
+                }
+
                 "fetchInfo" -> {
                     val url = call.argument<String>("url")
                     if (url.isNullOrBlank()) {
@@ -79,12 +99,13 @@ class MainActivity : FlutterActivity() {
                     }
                     activityScope.launch {
                         try {
-                            val json = engine.fetchInfo(url)
+                            val json = activeEngine.fetchInfo(url)
                             result.success(json)
-                        } catch (e: Exception) {
+                        } catch (t: Throwable) {
+                            Log.e(TAG, "fetchInfo failed", t)
                             result.error(
                                 "FETCH_INFO_ERROR",
-                                e.message ?: "Failed to fetch video info.",
+                                t.message ?: "Failed to fetch video info.",
                                 null
                             )
                         }
@@ -96,6 +117,7 @@ class MainActivity : FlutterActivity() {
                     val maxHeight = call.argument<Int>("maxHeight") ?: 0
                     val audioOnly = call.argument<Boolean>("audioOnly") ?: false
                     val container = call.argument<String>("container") ?: "mp4"
+                    val forceH264 = call.argument<Boolean>("forceH264") ?: false
 
                     if (url.isNullOrBlank()) {
                         result.error("INVALID_ARGS", "A non-empty URL is required.", null)
@@ -114,14 +136,21 @@ class MainActivity : FlutterActivity() {
 
                         activityScope.launch {
                             try {
-                                val saved = engine.startDownload(url, maxHeight, audioOnly, container)
+                                val saved = activeEngine.startDownload(
+                                    url,
+                                    maxHeight,
+                                    audioOnly,
+                                    container,
+                                    forceH264
+                                )
                                 result.success(saved)
                             } catch (_: YoutubeDL.CanceledException) {
                                 result.error("CANCELED", "Download canceled.", null)
-                            } catch (e: Exception) {
+                            } catch (t: Throwable) {
+                                Log.e(TAG, "startDownload failed", t)
                                 result.error(
                                     "DOWNLOAD_ERROR",
-                                    e.message ?: "Download failed.",
+                                    t.message ?: "Download failed.",
                                     null
                                 )
                             }
@@ -130,19 +159,20 @@ class MainActivity : FlutterActivity() {
                 }
 
                 "cancelDownload" -> {
-                    val canceled = engine.cancelDownload()
+                    val canceled = activeEngine.cancelDownload()
                     result.success(canceled)
                 }
 
                 "updateYtDlp" -> {
                     activityScope.launch {
                         try {
-                            val status = engine.updateYtDlp()
+                            val status = activeEngine.updateYtDlp()
                             result.success(status)
-                        } catch (e: Exception) {
+                        } catch (t: Throwable) {
+                            Log.e(TAG, "updateYtDlp failed", t)
                             result.error(
                                 "UPDATE_ERROR",
-                                e.message ?: "Failed to update yt-dlp.",
+                                t.message ?: "Failed to update yt-dlp.",
                                 null
                             )
                         }
@@ -152,9 +182,10 @@ class MainActivity : FlutterActivity() {
                 "getYtDlpVersion" -> {
                     activityScope.launch {
                         try {
-                            val version = engine.getYtDlpVersion()
+                            val version = activeEngine.getYtDlpVersion()
                             result.success(version)
-                        } catch (_: Exception) {
+                        } catch (t: Throwable) {
+                            Log.e(TAG, "getYtDlpVersion failed", t)
                             result.success(null)
                         }
                     }

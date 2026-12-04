@@ -61,17 +61,23 @@ class DownloadProgressEvent {
     required this.progress,
     required this.etaInSeconds,
     required this.line,
+    this.type = 'progress',
+    this.error,
   });
 
   final double progress;
   final int etaInSeconds;
   final String line;
+  final String type;
+  final String? error;
 
   factory DownloadProgressEvent.fromMap(Map<dynamic, dynamic> map) {
     return DownloadProgressEvent(
       progress: (map['progress'] as num?)?.toDouble() ?? -1.0,
       etaInSeconds: (map['etaInSeconds'] as num?)?.toInt() ?? -1,
       line: (map['line'] as String?) ?? '',
+      type: (map['type'] as String?) ?? 'progress',
+      error: map['error'] as String?,
     );
   }
 }

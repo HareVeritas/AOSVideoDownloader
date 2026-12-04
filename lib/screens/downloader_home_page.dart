@@ -42,6 +42,7 @@ class _DownloaderHomePageState extends State<DownloaderHomePage> {
   bool _audioOnly = false;
   String _videoContainer = 'mp4';
   String _audioContainer = 'mp3';
+  bool _forceH264 = false;
 
   DownloadState _downloadState = DownloadState.idle;
   double _progress = -1.0;
@@ -66,9 +67,33 @@ class _DownloaderHomePageState extends State<DownloaderHomePage> {
       },
     );
 
-    _bridge.setSharedUrlHandler(_handleIncomingSharedUrl);
+    _bridge.setMethodHandlers(
+      onSharedUrl: _handleIncomingSharedUrl,
+      onInitError: _handleInitError,
+    );
     _checkInitialSharedUrl();
+    _checkInitError();
     _loadYtDlpVersion();
+  }
+
+  Future<void> _checkInitError() async {
+    try {
+      final err = await _bridge.getInitError();
+      if (!mounted || err == null) return;
+      _handleInitError(err);
+    } on MissingPluginException {
+      // Ignored in pure widget test environments without platform channels.
+    } catch (_) {
+      // Ignore startup lookup errors.
+    }
+  }
+
+  void _handleInitError(String message) {
+    if (!mounted) return;
+    setState(() {
+      _fetchError = message;
+      _appendLog('INIT ERROR: $message');
+    });
   }
 
   Future<void> _loadYtDlpVersion() async {
@@ -128,10 +153,19 @@ class _DownloaderHomePageState extends State<DownloaderHomePage> {
 
   void _onProgressEvent(DownloadProgressEvent event) {
     if (!mounted) return;
+    if (event.type == 'init_error') {
+      final errMsg = event.error ?? event.line;
+      if (errMsg.isNotEmpty) {
+        _handleInitError(errMsg);
+      }
+      return;
+    }
     setState(() {
       if (event.progress >= 0) {
         _progress = event.progress;
       } else if (event.line.contains('[Merger]') ||
+          event.line.contains('[VideoConvertor]') ||
+          event.line.contains('[VideoRemuxer]') ||
           event.line.contains('[ExtractAudio]') ||
           event.line.contains('Saving to Downloads')) {
         _progress = -1.0;
@@ -226,6 +260,7 @@ class _DownloaderHomePageState extends State<DownloaderHomePage> {
 
     FocusScope.of(context).unfocus();
     final container = _audioOnly ? _audioContainer : _videoContainer;
+    final forceH264 = (!_audioOnly && _videoContainer == 'mp4') && _forceH264;
     final title = _metadata?.title ?? 'Video';
 
     setState(() {
@@ -236,7 +271,7 @@ class _DownloaderHomePageState extends State<DownloaderHomePage> {
       _downloadError = null;
       _logs.clear();
       _appendLog(
-        'Request: ${_audioOnly ? "Audio ($container)" : "${_selectedMaxHeight == 0 ? "Best" : "${_selectedMaxHeight}p"} ($container)"}',
+        'Request: ${_audioOnly ? "Audio ($container)" : "${_selectedMaxHeight == 0 ? "Best" : "${_selectedMaxHeight}p"} ($container${forceH264 ? ", H.264" : ""})"}',
       );
     });
 
@@ -247,6 +282,7 @@ class _DownloaderHomePageState extends State<DownloaderHomePage> {
         maxHeight: _selectedMaxHeight,
         audioOnly: _audioOnly,
         container: container,
+        forceH264: forceH264,
       );
       if (!mounted) return;
       setState(() {
@@ -675,6 +711,24 @@ class _DownloaderHomePageState extends State<DownloaderHomePage> {
                       ),
                   ],
                 ),
+                if (!_audioOnly && _videoContainer == 'mp4') ...[
+                  const SizedBox(height: 8),
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Convert to Gallery-Safe H.264 (slower)'),
+                    subtitle: const Text(
+                      'Re-encodes VP9/AV1 (e.g. 1440p/4K) to 8-bit H.264 + AAC keeping original fps.',
+                    ),
+                    value: _forceH264,
+                    onChanged: isDownloading
+                        ? null
+                        : (value) {
+                            setState(() {
+                              _forceH264 = value;
+                            });
+                          },
+                  ),
+                ],
               ],
             ),
           ),

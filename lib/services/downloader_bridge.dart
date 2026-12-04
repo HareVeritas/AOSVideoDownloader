@@ -23,15 +23,29 @@ class DownloaderBridge {
     return _cachedProgressStream!;
   }
 
-  void setSharedUrlHandler(void Function(String url) onSharedUrl) {
+  void setMethodHandlers({
+    required void Function(String url) onSharedUrl,
+    void Function(String errorMessage)? onInitError,
+  }) {
     _methods.setMethodCallHandler((call) async {
       if (call.method == 'onSharedUrl') {
         final raw = call.arguments as String?;
         if (raw != null && raw.trim().isNotEmpty) {
           onSharedUrl(raw.trim());
         }
+      } else if (call.method == 'onInitError') {
+        final msg = call.arguments as String?;
+        if (msg != null && msg.trim().isNotEmpty) {
+          onInitError?.call(msg.trim());
+        }
       }
     });
+  }
+
+  Future<String?> getInitError() async {
+    final result = await _methods.invokeMethod<String>('getInitError');
+    final trimmed = result?.trim();
+    return (trimmed != null && trimmed.isNotEmpty) ? trimmed : null;
   }
 
   Future<String?> getInitialSharedUrl() async {
@@ -61,6 +75,7 @@ class DownloaderBridge {
     required int maxHeight,
     required bool audioOnly,
     required String container,
+    bool forceH264 = false,
   }) async {
     final result = await _methods.invokeMapMethod<String, dynamic>(
       'startDownload',
@@ -69,6 +84,7 @@ class DownloaderBridge {
         'maxHeight': maxHeight,
         'audioOnly': audioOnly,
         'container': container,
+        'forceH264': forceH264,
       },
     );
     if (result == null) {

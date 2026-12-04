@@ -9,6 +9,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import android.util.Log
 import androidx.core.content.FileProvider
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
@@ -48,14 +49,23 @@ data class SavedMediaResult(
 
 class DownloaderEngine(private val appContext: Context) {
 
+    companion object {
+        private const val TAG = "DownloaderEngine"
+    }
+
     private val initMutex = Mutex()
     private val updateMutex = Mutex()
     @Volatile
     private var isInitialized = false
+    @Volatile
+    var lastInitError: String? = null
+        private set
 
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile
     var eventSink: EventChannel.EventSink? = null
+    @Volatile
+    var onInitError: ((String) -> Unit)? = null
 
     private val isDownloading = AtomicBoolean(false)
     private val cancelRequested = AtomicBoolean(false)
@@ -63,7 +73,11 @@ class DownloaderEngine(private val appContext: Context) {
 
     fun warmUp(scope: CoroutineScope) {
         scope.launch(Dispatchers.IO) {
-            runCatching { ensureInitialized() }
+            try {
+                ensureInitialized()
+            } catch (e: Throwable) {
+                Log.e(TAG, "Background initialization failed", e)
+            }
         }
     }
 
@@ -72,10 +86,35 @@ class DownloaderEngine(private val appContext: Context) {
         initMutex.withLock {
             if (isInitialized) return
             withContext(Dispatchers.IO) {
-                YoutubeDL.getInstance().init(appContext)
-                FFmpeg.getInstance().init(appContext)
-                isInitialized = true
+                try {
+                    YoutubeDL.getInstance().init(appContext)
+                    FFmpeg.getInstance().init(appContext)
+                    isInitialized = true
+                    lastInitError = null
+                } catch (e: Throwable) {
+                    val detail = e.message?.takeIf { it.isNotBlank() }
+                        ?: e::class.java.simpleName
+                    val message = "Failed to initialize native downloader runtime: $detail"
+                    Log.e(TAG, message, e)
+                    lastInitError = message
+                    emitInitError(message)
+                    throw IllegalStateException(message, e)
+                }
             }
+        }
+    }
+
+    private fun emitInitError(message: String) {
+        val payload = mapOf(
+            "type" to "init_error",
+            "progress" to -1.0,
+            "etaInSeconds" to -1L,
+            "line" to "INIT ERROR: $message",
+            "error" to message
+        )
+        mainHandler.post {
+            eventSink?.success(payload)
+            onInitError?.invoke(message)
         }
     }
 
@@ -153,7 +192,8 @@ class DownloaderEngine(private val appContext: Context) {
         url: String,
         maxHeight: Int,
         audioOnly: Boolean,
-        container: String
+        container: String,
+        forceH264: Boolean = false
     ): Map<String, Any> {
         val cleanUrl = url.trim()
         require(cleanUrl.isNotEmpty()) { "URL cannot be empty." }
@@ -194,29 +234,52 @@ class DownloaderEngine(private val appContext: Context) {
                         addOption("-x")
                         addOption("--audio-format", audioFormat)
                     } else {
-                        if (maxHeight <= 0) {
-                            addOption("-f", "bestvideo+bestaudio/best")
-                        } else {
-                            addOption(
-                                "-f",
-                                "bestvideo[height<=$maxHeight]+bestaudio/best[height<=$maxHeight]/best"
-                            )
-                        }
                         val mergeFormat = if (container.equals("mkv", ignoreCase = true)) {
                             "mkv"
                         } else {
                             "mp4"
                         }
-                        expectedExt = mergeFormat
-                        addOption("--merge-output-format", mergeFormat)
+                        val preferM4aAudio = mergeFormat == "mp4" && !forceH264
 
-                        if (mergeFormat == "mp4") {
+                        if (maxHeight <= 0) {
+                            addOption(
+                                "-f",
+                                if (preferM4aAudio) {
+                                    "bestvideo+bestaudio[ext=m4a]/bestvideo+bestaudio/best"
+                                } else {
+                                    "bestvideo+bestaudio/best"
+                                }
+                            )
+                        } else {
+                            addOption(
+                                "-f",
+                                if (preferM4aAudio) {
+                                    "bestvideo[height<=$maxHeight]+bestaudio[ext=m4a]/bestvideo[height<=$maxHeight]+bestaudio/best[height<=$maxHeight]/best"
+                                } else {
+                                    "bestvideo[height<=$maxHeight]+bestaudio/best[height<=$maxHeight]/best"
+                                }
+                            )
+                        }
+
+                        expectedExt = mergeFormat
+
+                        if (mergeFormat == "mp4" && forceH264) {
+                            if (maxHeight in 1..1080) {
+                                addOption("-S", "vcodec:h264,res,acodec:aac")
+                            } else {
+                                addOption("-S", "res,vcodec:vp9,acodec:aac")
+                            }
+                            addOption("--merge-output-format", "mkv")
+                            addOption("--recode-video", "mp4")
+                            addOption(
+                                "--postprocessor-args",
+                                "VideoConvertor+ffmpeg_o:-c:v libx264 -profile:v high -level:v 5.2 -preset veryfast -crf 20 -pix_fmt yuv420p -movflags +faststart -c:a aac -b:a 192k"
+                            )
+                        } else if (mergeFormat == "mp4") {
+                            addOption("--merge-output-format", "mp4")
                             addOption("--remux-video", "mp4")
                             if (maxHeight in 1..1080) {
-                                addOption(
-                                    "-S",
-                                    "vcodec:h264,lang,quality,res,fps,hdr:12,acodec:aac"
-                                )
+                                addOption("-S", "vcodec:h264,res,acodec:aac")
                             } else {
                                 addOption("-S", "res,vcodec:vp9,acodec:aac")
                             }
@@ -224,6 +287,8 @@ class DownloaderEngine(private val appContext: Context) {
                                 "--postprocessor-args",
                                 "Merger+ffmpeg:-movflags +faststart"
                             )
+                        } else {
+                            addOption("--merge-output-format", "mkv")
                         }
                     }
                 }

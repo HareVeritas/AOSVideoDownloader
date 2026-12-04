@@ -6,7 +6,8 @@ import 'package:video_downloader/models/downloader_models.dart';
 import 'package:video_downloader/widgets/progress_section.dart';
 
 void main() {
-  testWidgets('VideoDownloaderApp renders home controls', (WidgetTester tester) async {
+  testWidgets('VideoDownloaderApp renders home controls and H.264 switch for MP4',
+      (WidgetTester tester) async {
     await tester.pumpWidget(const VideoDownloaderApp());
 
     expect(find.text('Video Downloader'), findsOneWidget);
@@ -17,6 +18,7 @@ void main() {
     expect(find.text('Audio Only'), findsOneWidget);
     expect(find.text('MP4'), findsOneWidget);
     expect(find.text('MKV'), findsOneWidget);
+    expect(find.text('Convert to Gallery-Safe H.264 (slower)'), findsOneWidget);
     expect(
       find.descendant(
         of: find.bySubtype<FilledButton>(),
@@ -25,6 +27,18 @@ void main() {
       findsOneWidget,
     );
     expect(find.byTooltip('Update yt-dlp'), findsOneWidget);
+
+    await tester.tap(find.text('MKV'));
+    await tester.pump();
+    expect(find.text('Convert to Gallery-Safe H.264 (slower)'), findsNothing);
+
+    await tester.tap(find.text('MP4'));
+    await tester.pump();
+    expect(find.text('Convert to Gallery-Safe H.264 (slower)'), findsOneWidget);
+
+    await tester.tap(find.text('Audio Only'));
+    await tester.pump();
+    expect(find.text('Convert to Gallery-Safe H.264 (slower)'), findsNothing);
   });
 
   testWidgets('ProgressSection surfaces Update yt-dlp & Retry on HTTP 403 error',
